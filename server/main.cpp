@@ -5,6 +5,9 @@
 #include <unistd.h>       // close
 #include <cstring>        // memset, strerror
 #include <cerrno>
+#include <fstream>
+#include <vector>
+#include "../common/net.hpp"
 
 enum class State {WaitingRequest, HandleRequest, SendingReply, Error, Done};
 
@@ -40,9 +43,16 @@ int main(){
     }
     std::cout << "waiting for a client..." << "\n";
 
-    
+    std::vector<std::string> history;
 
-    char bufer[64];
+    //загружаем историю при запуске сервера
+    std::ifstream history_file("chat_history.txt");
+    std::string line;
+
+    while (std::getline(history_file, line)) {
+        history.push_back(line + "\n");
+    }
+
     while (true){
         int client_fd = accept(file_descriptor, nullptr, nullptr);
         if (client_fd == -1){
@@ -51,7 +61,7 @@ int main(){
         }
         // timeout 
         timeval tv;
-        tv.tv_sec = 5;
+        tv.tv_sec = 30;
         tv.tv_usec = 0;
         // set socket option               (socket option, receive timeout)
         if (setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1){ 
@@ -64,18 +74,19 @@ int main(){
         ssize_t rec = 0;
         std::string msg;
         std::string error_text;
+        std::string reply;
+        bool should_close = false;
 
         while (state != State::Done) {
             switch (state){
                 case State::WaitingRequest: {
-                    rec = recv(client_fd, bufer, sizeof(bufer), 0);
-                    if (rec > 0){
-                        msg = std::string(bufer, rec);
+                    rec = read_line(client_fd, msg);
+                    if (rec == 1){
                         state = State::HandleRequest;
                     }
                     else if (rec == 0){
-                        error_text = "client closed connection";
-                        state = State::Error;
+                        error_text = "client closed connection\n";
+                        state = State::Done;
                     }
                     else {
                         if (errno == EAGAIN || errno == EWOULDBLOCK){
@@ -89,28 +100,71 @@ int main(){
                     break;
                 }
                 case State::HandleRequest: {
-                    if (msg == "ping\n"){
+                    if (msg == "ping\n") {
                         std::cout << "received: " << msg;
-                        state = State::SendingReply;
+                        reply = "pong\n";
+                    }
+                    else if (msg == "/exit\n") {
+                        reply = "goodbye!\n";
+                        should_close = true;
+                    }
+                    else if (msg == "/help\n") {
+                        reply = "commands:\n";
+                        reply += "/history - show chat history\n";
+                        reply += "/help - show commands\n";
+                        reply += "/exit - disconnect\n";
+                    }
+                    else if (msg == "/history\n") {
+                        if (history.empty()) {
+                            reply = "history is empty\n";
+                        }
+                        else {
+                            reply = "chat history:\n";
+
+                            for (const std::string& message : history) {
+                                reply += message;
+                            }
+                        }
                     }
                     else {
-                        error_text = "unexpected message";
-                        state = State::Error;
+                        std::cout << "message: " << msg;                  
+                        history.push_back(msg); //добавляем сообщение в историю
+                        std::ofstream file("chat_history.txt", std::ios::app);// сохраняем сообщение в файл
+                        file << msg;
+                        reply = "server received: " + msg;
                     }
+
+                    reply += "<END>\n";
+                    state = State::SendingReply;
                     break;
                 }
                 case State::SendingReply: {
-                    ssize_t sent = send(client_fd, "pong\n", 5, MSG_NOSIGNAL);
-                    if (sent == -1){
+                size_t total_sent = 0;
+                while (total_sent < reply.size()) {
+                    ssize_t sent = send(client_fd, reply.c_str() + total_sent, reply.size() - total_sent, MSG_NOSIGNAL);
+
+                    if (sent == -1) {
+                        if (errno == EINTR) {
+                            continue;
+                        }
                         error_text = std::strerror(errno);
                         state = State::Error;
+                        break;
                     }
-                    else {
-                        std::cout << "sent: " << "pong\n";
-                        state = State::Done;
+                    if (sent == 0) {
+                        error_text = "connection closed";
+                        state = State::Error;
+                        break;
                     }
-                    break;
+                    total_sent += sent;
                 }
+
+                if (state != State::Error) {
+                    state = should_close ? State::Done : State::WaitingRequest;
+                }
+
+                break;
+            }
                 case State::Error: {
                     std::cerr << "client error: " << error_text << "\n";
                     state = State::Done;
