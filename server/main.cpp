@@ -22,6 +22,13 @@ int main(){
     }
     std::cout << "socket created, file descriptor = " << file_descriptor << "\n";
 
+    int yes = 1;
+    if (setsockopt(file_descriptor, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1){
+        std::cerr << "setsockopt: " << std::strerror(errno) << "\n";
+        close(file_descriptor);
+        return 1;
+    }
+
     // bind
     sockaddr_in addr;
     std::memset(&addr, 0, sizeof(addr));
@@ -42,7 +49,10 @@ int main(){
         return 1;
     }
     std::cout << "waiting for a client..." << "\n";
-
+    while (std::getline(history_file, line)) {
+        if (line.empty() || line == "<END>") continue;
+        history.push_back(line + "\n");
+    }
     std::vector<std::string> history;
 
     //загружаем историю при запуске сервера
@@ -125,6 +135,9 @@ int main(){
                                 reply += message;
                             }
                         }
+                    }
+                    else if (msg == "\n" || msg == "<END>\n") {
+                        reply = "error: empty or reserved message\n";
                     }
                     else {
                         std::cout << "message: " << msg;                  
