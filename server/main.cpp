@@ -75,7 +75,7 @@ int main(){
         tv.tv_usec = 0;
         // set socket option               (socket option, receive timeout)
         if (setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == -1){ 
-            std::cerr << "setcokopt: " << std::strerror(errno) << "\n";
+            std::cerr << "setsokopt: " << std::strerror(errno) << "\n";
             close(client_fd);
             continue;
         }
